@@ -1,0 +1,127 @@
+#compdef mgy
+# mgy zsh completion
+
+zstyle ':completion:*:*:mgy:*' group-name ''
+zstyle ':completion:*:*:mgy:*:descriptions' format '%B%F{cyan}-- %d --%f%b'
+
+_mg_cli_profiles() {
+    mgy list 2>/dev/null | awk '/^[ ]*•/ { printf "%s:%s\n", $2, $3 }'
+}
+
+_multigravity_cli() {
+  local curcontext="$curcontext" state line
+  typeset -A opt_args
+
+  local -a commands
+  commands=(
+    'new:Create a new CLI profile'
+    'list:List all profiles and accounts'
+    'status:Show status dashboard'
+    'whoami:Show logged in account details'
+    'clone:Clone a profile'
+    'rename:Rename a profile'
+    'delete:Delete a profile'
+    'template:Manage profile templates'
+    'export:Export profile to archive'
+    'import:Import profile from archive'
+    'doctor:Check environment health'
+    'align:Ensure shared storage, MCP data, and configs are aligned'
+    'sync:Alias for align'
+    'stats:Show disk usage stats'
+    'usage:Show token, storage and model quota per profile or all profiles'
+    'quota:Show model quota and remaining limits (alias for usage)'
+    'completion:Show shell completion'
+    'help:Show help message'
+  )
+
+  _arguments -C \
+    '1:command or profile:->first_arg' \
+    '*: :->args' && return 0
+
+  case "$state" in
+    first_arg)
+      _describe -t commands 'Commands' commands
+      local -a profiles
+      while IFS= read -r p; do
+        [[ -n "$p" ]] && profiles+=("$p")
+      done < <(_mg_cli_profiles)
+      (( ${#profiles} > 0 )) && _describe -t profiles 'Profiles' profiles
+      ;;
+    args)
+      case "$words[2]" in
+        new)
+          _arguments \
+            '--auth-only[Share settings & MCP, isolate only accounts]' \
+            '--from[Create from a saved template]:template:->templates' \
+            '--copy-from[Clone credentials from an existing profile]:profile:->profiles'
+          if [[ "$state" == "profiles" ]]; then
+            local -a profiles
+            while IFS= read -r p; do
+              [[ -n "$p" ]] && profiles+=("$p")
+            done < <(_mg_cli_profiles)
+            (( ${#profiles} > 0 )) && _describe -t profiles 'Profiles' profiles
+          elif [[ "$state" == "templates" ]]; then
+            local -a templates
+            templates=(${(f)"$(mgy template list --raw 2>/dev/null)"})
+            (( ${#templates} > 0 )) && _describe -t templates 'Templates' templates
+          fi
+          ;;
+        clone|rename|delete|export|whoami|align|sync)
+          local -a profiles
+          while IFS= read -r p; do
+            [[ -n "$p" ]] && profiles+=("$p")
+          done < <(_mg_cli_profiles)
+          (( ${#profiles} > 0 )) && _describe -t profiles 'Profiles' profiles
+          ;;
+        usage|quota)
+          local -a targets
+          targets=('all:Show aggregate usage table for all profiles')
+          while IFS= read -r p; do
+            [[ -n "$p" ]] && targets+=("$p")
+          done < <(_mg_cli_profiles)
+          _describe -t targets 'Profiles / Targets' targets
+          ;;
+        template)
+          case "$words[3]" in
+            save)
+              local -a profiles
+              while IFS= read -r p; do
+                [[ -n "$p" ]] && profiles+=("$p")
+              done < <(_mg_cli_profiles)
+              (( ${#profiles} > 0 )) && _describe -t profiles 'Profiles' profiles
+              ;;
+            delete)
+              local -a templates
+              templates=(${(f)"$(mgy template list --raw 2>/dev/null)"})
+              (( ${#templates} > 0 )) && _describe -t templates 'Templates' templates
+              ;;
+            *)
+              local -a tpl_actions
+              tpl_actions=(
+                'save:Save profile as reusable template'
+                'list:List available templates'
+                'delete:Delete a template'
+              )
+              _describe -t tpl_actions 'Template Actions' tpl_actions
+              ;;
+          esac
+          ;;
+        *)
+          local -a agy_opts
+          agy_opts=(
+            'models:List available models'
+            '-p:Run a single prompt'
+            '--prompt:Run a single prompt'
+            '--model:Specify model'
+            '--resume:Resume previous session'
+            '--continue:Continue last conversation'
+            '--help:Show help'
+          )
+          _describe -t agy_opts 'agy options' agy_opts
+          ;;
+      esac
+      ;;
+  esac
+}
+
+compdef _multigravity_cli mgy multigravity-cli 2>/dev/null || true
