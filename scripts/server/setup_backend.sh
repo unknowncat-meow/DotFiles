@@ -147,6 +147,8 @@ case "$OS_FAMILY" in
         fi
 
         run_logged "Install pm2 globally via npm" npm install -g pm2
+        run_logged "Install Node.js LTS via NVM" \
+            as_target bash -c '[[ -r /usr/share/nvm/init-nvm.sh ]] && source /usr/share/nvm/init-nvm.sh && nvm install --lts && nvm alias default "lts/*"'
         ;;
     debian)
         log_step "Step 1/4: Installing Node.js ${NODE_MAJOR}.x, npm, and build tools (debian)"
@@ -185,6 +187,8 @@ case "$OS_FAMILY" in
         else
             log_ok "NVM already installed at $NVM_DIR"
         fi
+        run_logged "Install Node.js LTS via NVM" \
+            as_target bash -c 'export NVM_DIR="$HOME/.nvm" && [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" && nvm install --lts && nvm alias default "lts/*"'
 
         BUN_DIR="${TARGET_HOME}/.bun"
         BUN_BIN="${BUN_DIR}/bin/bun"
