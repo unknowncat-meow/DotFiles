@@ -101,10 +101,10 @@ readonly TUI_TITLE="Backend Runtime Setup"
 if [[ "$NON_INTERACTIVE" == "no" ]] && command -v whiptail >/dev/null 2>&1; then
     TARGET_USER="$(whiptail --title "$TUI_TITLE" --inputbox \
         "Detected OS: $OS_NAME ($OS_FAMILY)\n\nEnter target user (for AUR/yay, NVM, and shell profiles):" \
-        12 72 "$TARGET_USER" 3>&1 1>&2 2>&3)" || exit 0
+        12 72 "$TARGET_USER" < /dev/tty 3>&1 1>&2 2>&3)" || exit 0
     whiptail --title "$TUI_TITLE" --yesno \
         "Install Node.js (${NODE_MAJOR}.x) + npm, NVM, Bun, Yarn, pnpm, PM2, and build tools?\n\nTarget user: $TARGET_USER\nLog: $LOG_FILE" \
-        12 72 || exit 0
+        12 72 < /dev/tty || exit 0
     clear
 fi
 

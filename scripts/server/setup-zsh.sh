@@ -7,9 +7,15 @@
 
 set -Eeuo pipefail
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-DOTFILES_CONFIGS="$(cd -- "${SCRIPT_DIR}/../../Configs" && pwd)"
-readonly SCRIPT_DIR DOTFILES_CONFIGS
+readonly REPO_RAW_BASE="${DOTFILES_RAW_BASE:-https://raw.githubusercontent.com/unknowncat-meow/DotFiles/main}"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || pwd)"
+TMP_CONFIGS_DIR=""
+if [[ -d "${SCRIPT_DIR}/../../Configs/.config/zsh" ]]; then
+    DOTFILES_CONFIGS="$(cd -- "${SCRIPT_DIR}/../../Configs" && pwd)"
+else
+    DOTFILES_CONFIGS=""
+fi
+readonly SCRIPT_DIR REPO_RAW_BASE
 
 readonly C_RESET='\033[0m'
 readonly C_BOLD='\033[1m'
@@ -43,6 +49,10 @@ run_logged() {
     fi
 }
 
+cleanup_tmp() {
+    [[ -n "$TMP_CONFIGS_DIR" && -d "$TMP_CONFIGS_DIR" ]] && rm -rf "$TMP_CONFIGS_DIR"
+}
+trap cleanup_tmp EXIT
 trap 'log_error "Zsh setup failed at line $LINENO (see $LOG_FILE)"; exit 1' ERR
 
 # -----------------------------------------------------------------------------
@@ -102,10 +112,10 @@ readonly TUI_TITLE="Zsh Server Setup"
 if [[ "$NON_INTERACTIVE" == "no" ]] && command -v whiptail >/dev/null 2>&1; then
     TARGET_USER="$(whiptail --title "$TUI_TITLE" --inputbox \
         "Detected OS: $OS_NAME ($OS_FAMILY)\n\nEnter target user for Zsh setup:" \
-        12 70 "$TARGET_USER" 3>&1 1>&2 2>&3)" || exit 0
+        12 70 "$TARGET_USER" < /dev/tty 3>&1 1>&2 2>&3)" || exit 0
     whiptail --title "$TUI_TITLE" --yesno \
         "Install Zsh + Oh My Zsh + Starship + fzf + eza for '$TARGET_USER'?\n\nLog: $LOG_FILE" \
-        11 70 || exit 0
+        11 70 < /dev/tty || exit 0
     clear
 fi
 
@@ -206,6 +216,27 @@ log_step "Step 3/4: Deploying clean Zsh & Starship configs"
 ZCONF_DIR="${TARGET_HOME}/.config/zsh"
 SCONF_DIR="${TARGET_HOME}/.config/starship"
 as_target mkdir -p "$ZCONF_DIR" "$SCONF_DIR" "${ZCONF_DIR}/completions" "${ZCONF_DIR}/functions"
+
+if [[ -z "$DOTFILES_CONFIGS" ]]; then
+    TMP_CONFIGS_DIR="$(mktemp -d)"
+    DOTFILES_CONFIGS="$TMP_CONFIGS_DIR"
+    log_info "No local Configs directory found; fetching configs from $REPO_RAW_BASE"
+    mkdir -p \
+        "${DOTFILES_CONFIGS}/.config/zsh/functions" \
+        "${DOTFILES_CONFIGS}/.config/zsh/completions" \
+        "${DOTFILES_CONFIGS}/.config/starship"
+    for rel_path in \
+        ".zshenv" \
+        ".config/zsh/.zshrc" \
+        ".config/zsh/functions/eza.zsh" \
+        ".config/zsh/functions/fzf.zsh" \
+        ".config/zsh/completions/fzf.zsh" \
+        ".config/starship/starship.toml"
+    do
+        run_logged "Fetch Configs/${rel_path}" \
+            curl --retry 3 --retry-delay 2 -fsSL "${REPO_RAW_BASE}/Configs/${rel_path}" -o "${DOTFILES_CONFIGS}/${rel_path}"
+    done
+fi
 
 cp "${DOTFILES_CONFIGS}/.zshenv" "${TARGET_HOME}/.zshenv"
 cp "${DOTFILES_CONFIGS}/.config/zsh/.zshrc" "${ZCONF_DIR}/.zshrc"

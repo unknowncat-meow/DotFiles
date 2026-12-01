@@ -149,10 +149,10 @@ checkbox=cyan,black
 actcheckbox=black,cyan
 '
 
-tui_msg()      { whiptail --title "$TUI_TITLE" --msgbox "$1" 15 72; }
-tui_yesno()    { whiptail --title "$TUI_TITLE" --yesno "$1" 13 72; }
-tui_input()    { whiptail --title "$TUI_TITLE" --inputbox "$1" 11 72 "${2:-}" 3>&1 1>&2 2>&3; }
-tui_password() { whiptail --title "$TUI_TITLE" --passwordbox "$1" 11 72 3>&1 1>&2 2>&3; }
+tui_msg()      { whiptail --title "$TUI_TITLE" --msgbox "$1" 15 72 < /dev/tty; }
+tui_yesno()    { whiptail --title "$TUI_TITLE" --yesno "$1" 13 72 < /dev/tty; }
+tui_input()    { whiptail --title "$TUI_TITLE" --inputbox "$1" 11 72 "${2:-}" < /dev/tty 3>&1 1>&2 2>&3; }
+tui_password() { whiptail --title "$TUI_TITLE" --passwordbox "$1" 11 72 < /dev/tty 3>&1 1>&2 2>&3; }
 
 # -----------------------------------------------------------------------------
 # Gather Inputs (TUI or --non-interactive)
@@ -221,7 +221,7 @@ Copy root's SSH authorized_keys to /home/$NEW_USER/.ssh/authorized_keys?"; then
         13 74 3 \
         "ssh-hardening" "Disable root password login (PermitRootLogin prohibit-password)" ON \
         "timesync"      "Enable NTP time synchronization (timedatectl)" ON \
-        3>&1 1>&2 2>&3)" || exit 0
+        < /dev/tty 3>&1 1>&2 2>&3)" || exit 0
 
     if ! tui_yesno "Ready to apply setup:
 
