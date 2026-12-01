@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 #
 # Backend Runtime Setup Script (TUI)
-# Supports Debian/Ubuntu and Arch-based distros.
-# Installs Node.js + npm, Bun, Yarn, pnpm, and PM2.
+# Run as root on Debian/Ubuntu or Arch-based distros.
+# Installs Node.js + npm, NVM (+ zsh auto_nvm hook), Bun, Yarn, pnpm, PM2, and build tools.
 #
 
 set -Eeuo pipefail
 
 readonly LOG_FILE="/tmp/backend-setup-$(date +%Y%m%d-%H%M%S).log"
-touch "$LOG_FILE"
 
 readonly C_RESET='\033[0m'
 readonly C_BOLD='\033[1m'
@@ -47,6 +46,7 @@ trap 'log_error "Backend setup failed at line $LINENO (see $LOG_FILE)"; exit 1' 
 NON_INTERACTIVE="no"
 TARGET_USER=""
 NODE_MAJOR="22"
+NVM_VERSION="v0.40.1"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -58,8 +58,16 @@ while [[ $# -gt 0 ]]; do
 done
 
 # -----------------------------------------------------------------------------
-# OS Detection & Privilege Helpers
+# Root & OS Pre-flight Checks
 # -----------------------------------------------------------------------------
+if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
+    echo "ERROR: This script must be run as root." >&2
+    exit 1
+fi
+
+touch "$LOG_FILE"
+chmod 600 "$LOG_FILE"
+
 OS_FAMILY=""
 OS_NAME="Unknown"
 if [[ -r /etc/os-release ]]; then
@@ -77,20 +85,13 @@ if [[ -z "$OS_FAMILY" ]]; then
     exit 1
 fi
 
-run_priv() {
-    if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
-        "$@"
-    else
-        sudo "$@"
-    fi
-}
+if [[ "$OS_FAMILY" == "arch" ]] && ! command -v yay >/dev/null 2>&1; then
+    log_error "'yay' is required on Arch Linux so all packages/binaries are managed via pacman/yay. Install yay first and re-run."
+    exit 1
+fi
 
 if [[ -z "$TARGET_USER" ]]; then
-    if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
-        TARGET_USER="${SUDO_USER:-root}"
-    else
-        TARGET_USER="$USER"
-    fi
+    TARGET_USER="${SUDO_USER:-root}"
 fi
 
 # -----------------------------------------------------------------------------
@@ -99,11 +100,11 @@ fi
 readonly TUI_TITLE="Backend Runtime Setup"
 if [[ "$NON_INTERACTIVE" == "no" ]] && command -v whiptail >/dev/null 2>&1; then
     TARGET_USER="$(whiptail --title "$TUI_TITLE" --inputbox \
-        "Detected OS: $OS_NAME ($OS_FAMILY)\n\nEnter target user (for Bun & shell PATH):" \
-        12 70 "$TARGET_USER" 3>&1 1>&2 2>&3)" || exit 0
+        "Detected OS: $OS_NAME ($OS_FAMILY)\n\nEnter target user (for AUR/yay, NVM, and shell profiles):" \
+        12 72 "$TARGET_USER" 3>&1 1>&2 2>&3)" || exit 0
     whiptail --title "$TUI_TITLE" --yesno \
-        "Install Node.js (${NODE_MAJOR}.x) + npm, Bun, Yarn, pnpm, and PM2?\n\nTarget user: $TARGET_USER\nLog: $LOG_FILE" \
-        12 70 || exit 0
+        "Install Node.js (${NODE_MAJOR}.x) + npm, NVM, Bun, Yarn, pnpm, PM2, and build tools?\n\nTarget user: $TARGET_USER\nLog: $LOG_FILE" \
+        12 72 || exit 0
     clear
 fi
 
@@ -113,32 +114,46 @@ if ! id "$TARGET_USER" >/dev/null 2>&1; then
 fi
 
 TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+TARGET_SHELL="$(getent passwd "$TARGET_USER" | cut -d: -f7)"
 
 as_target() {
-    if [[ "$(id -un)" == "$TARGET_USER" ]]; then
-        "$@"
+    if [[ "$TARGET_USER" == "root" ]]; then
+        HOME="$TARGET_HOME" "$@"
     else
         su -s /bin/bash "$TARGET_USER" -c "HOME=$(printf '%q' "$TARGET_HOME") $(printf '%q ' "$@")"
     fi
 }
 
-log_info "Detected OS: $OS_NAME ($OS_FAMILY) | Target user: $TARGET_USER ($TARGET_HOME)"
+log_info "Detected OS: $OS_NAME ($OS_FAMILY) | Target user: $TARGET_USER ($TARGET_HOME, shell: $TARGET_SHELL)"
 
 # -----------------------------------------------------------------------------
-# Step 1: Install Node.js & npm (+ curl, unzip, ca-certificates)
+# Step 1 & 2: Install Runtimes, Package Managers, NVM & Build Tools
 # -----------------------------------------------------------------------------
-log_step "Step 1/4: Installing Node.js, npm, and prerequisites ($OS_FAMILY)"
-
 case "$OS_FAMILY" in
     arch)
-        run_logged "Sync pacman and install nodejs, npm, curl, unzip" \
-            run_priv pacman -Sy --noconfirm --needed curl unzip ca-certificates nodejs npm
+        log_step "Step 1/4: Installing Node.js, npm, Yarn, pnpm, NVM, and base-devel via pacman"
+        run_logged "Sync pacman and install nodejs, npm, yarn, pnpm, nvm, base-devel" \
+            pacman -Sy --noconfirm --needed curl unzip ca-certificates base-devel nodejs npm yarn pnpm nvm
+
+        log_step "Step 2/4: Installing Bun (AUR via yay) and PM2"
+        if ! command -v bun >/dev/null 2>&1; then
+            if [[ "$TARGET_USER" == "root" ]]; then
+                log_error "yay cannot build AUR packages (bun-bin) as root. Pass --user <non-root-user> or run via sudo."
+                exit 1
+            fi
+            run_logged "Install bun-bin via yay" as_target yay -S --noconfirm --needed bun-bin
+        else
+            log_ok "bun already installed"
+        fi
+
+        run_logged "Install pm2 globally via npm" npm install -g pm2
         ;;
     debian)
+        log_step "Step 1/4: Installing Node.js ${NODE_MAJOR}.x, npm, and build tools (debian)"
         export DEBIAN_FRONTEND=noninteractive
-        run_logged "Update apt package index" run_priv apt-get update -y
-        run_logged "Install curl, unzip, ca-certificates, gnupg" \
-            run_priv apt-get install -y curl unzip ca-certificates gnupg
+        run_logged "Update apt package index" apt-get update -y
+        run_logged "Install curl, unzip, ca-certificates, gnupg, build-essential, python3" \
+            apt-get install -y curl unzip ca-certificates gnupg build-essential python3
 
         need_node="yes"
         if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
@@ -152,46 +167,72 @@ case "$OS_FAMILY" in
         if [[ "$need_node" == "yes" ]]; then
             nodesource_script="/tmp/nodesource-setup-${NODE_MAJOR}.sh"
             run_logged "Download NodeSource ${NODE_MAJOR}.x setup" \
-                curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" -o "$nodesource_script"
+                curl --retry 3 --retry-delay 2 -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" -o "$nodesource_script"
             run_logged "Configure NodeSource ${NODE_MAJOR}.x repo" \
-                run_priv bash "$nodesource_script"
+                bash "$nodesource_script"
             rm -f "$nodesource_script"
             run_logged "Install nodejs (includes npm)" \
-                run_priv apt-get install -y nodejs
+                apt-get install -y nodejs
+        fi
+
+        log_step "Step 2/4: Installing Yarn, pnpm, PM2, NVM, and Bun"
+        run_logged "Install yarn, pnpm, pm2 via npm" npm install -g yarn pnpm pm2
+
+        NVM_DIR="${TARGET_HOME}/.nvm"
+        if [[ ! -s "${NVM_DIR}/nvm.sh" ]]; then
+            run_logged "Install NVM ${NVM_VERSION} for '$TARGET_USER'" \
+                as_target bash -c "curl --retry 3 --retry-delay 2 -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_VERSION}/install.sh | PROFILE=/dev/null bash"
+        else
+            log_ok "NVM already installed at $NVM_DIR"
+        fi
+
+        BUN_DIR="${TARGET_HOME}/.bun"
+        BUN_BIN="${BUN_DIR}/bin/bun"
+        if [[ ! -x "$BUN_BIN" ]]; then
+            run_logged "Install Bun for '$TARGET_USER'" as_target bash -c 'curl --retry 3 --retry-delay 2 -fsSL https://bun.sh/install | bash'
+        else
+            log_ok "Bun already installed at $BUN_BIN"
+        fi
+
+        if [[ -x "$BUN_BIN" ]]; then
+            run_logged "Link bun into /usr/local/bin/bun" ln -sf "$BUN_BIN" /usr/local/bin/bun
         fi
         ;;
 esac
 
 # -----------------------------------------------------------------------------
-# Step 2: Install Yarn, pnpm, and PM2 globally via npm
+# Step 3: Configure NVM, Bun PATH (Debian), and auto_nvm Hook Across All Profiles
 # -----------------------------------------------------------------------------
-log_step "Step 2/4: Installing Yarn, pnpm, and PM2 globally"
+log_step "Step 3/4: Updating shell profiles for '$TARGET_USER'"
 
-run_logged "Install yarn, pnpm, pm2 via npm" \
-    run_priv npm install -g yarn pnpm pm2
-
-# -----------------------------------------------------------------------------
-# Step 3: Install Bun for Target User
-# -----------------------------------------------------------------------------
-log_step "Step 3/4: Installing Bun for '$TARGET_USER'"
-
-BUN_DIR="${TARGET_HOME}/.bun"
-BUN_BIN="${BUN_DIR}/bin/bun"
-
-if [[ ! -x "$BUN_BIN" ]]; then
-    run_logged "Install Bun" as_target bash -c 'curl -fsSL https://bun.sh/install | bash'
-else
-    log_ok "Bun already installed at $BUN_BIN"
-fi
-
-if [[ -x "$BUN_BIN" ]]; then
-    run_logged "Link bun into /usr/local/bin/bun" \
-        run_priv ln -sf "$BUN_BIN" /usr/local/bin/bun
-fi
-
-append_bun_path() {
+configure_nvm_in_profile() {
     local rc_file="$1"
-    [[ -f "$rc_file" ]] || return 0
+    if [[ "$OS_FAMILY" == "arch" ]]; then
+        if ! grep -q 'init-nvm.sh' "$rc_file" 2>/dev/null; then
+            {
+                echo ""
+                echo "# NVM"
+                echo '[[ -r /usr/share/nvm/init-nvm.sh ]] && source /usr/share/nvm/init-nvm.sh'
+            } >> "$rc_file"
+            log_ok "Added Arch NVM init to $rc_file"
+        fi
+    else
+        if ! grep -q 'NVM_DIR' "$rc_file" 2>/dev/null; then
+            {
+                echo ""
+                echo "# NVM"
+                echo 'export NVM_DIR="$HOME/.nvm"'
+                echo '[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"'
+                echo '[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"'
+            } >> "$rc_file"
+            log_ok "Added NVM init to $rc_file"
+        fi
+    fi
+}
+
+configure_bun_in_profile() {
+    local rc_file="$1"
+    [[ "$OS_FAMILY" == "debian" ]] || return 0
     if ! grep -q 'BUN_INSTALL' "$rc_file" 2>/dev/null; then
         {
             echo ""
@@ -203,17 +244,61 @@ append_bun_path() {
     fi
 }
 
-append_bun_path "${TARGET_HOME}/.config/zsh/.zshrc"
-append_bun_path "${TARGET_HOME}/.zshrc"
-append_bun_path "${TARGET_HOME}/.bashrc"
+configure_auto_nvm_zsh() {
+    local rc_file="$1"
+    if ! grep -q 'auto_nvm' "$rc_file" 2>/dev/null; then
+        {
+            echo ""
+            echo "# Auto NVM (.nvmrc)"
+            echo 'autoload -U add-zsh-hook'
+            echo 'auto_nvm() {'
+            echo '  [[ -f "$PWD/.nvmrc" ]] || return'
+            echo '  command -v nvm >/dev/null 2>&1 || return'
+            echo '  nvm use >/dev/null 2>&1 || { nvm install && nvm use; }'
+            echo '}'
+            echo 'add-zsh-hook chpwd auto_nvm'
+            echo 'auto_nvm'
+        } >> "$rc_file"
+        log_ok "Added auto_nvm chpwd hook to $rc_file"
+    else
+        log_ok "auto_nvm hook already present in $rc_file"
+    fi
+}
+
+updated_any="no"
+for zsh_rc in "${TARGET_HOME}/.config/zsh/.zshrc" "${TARGET_HOME}/.zshrc"; do
+    if [[ -f "$zsh_rc" ]]; then
+        updated_any="yes"
+        configure_nvm_in_profile "$zsh_rc"
+        configure_bun_in_profile "$zsh_rc"
+        configure_auto_nvm_zsh "$zsh_rc"
+        chown "${TARGET_USER}:${TARGET_USER}" "$zsh_rc"
+    fi
+done
+
+BASH_RC="${TARGET_HOME}/.bashrc"
+if [[ -f "$BASH_RC" ]]; then
+    updated_any="yes"
+    configure_nvm_in_profile "$BASH_RC"
+    configure_bun_in_profile "$BASH_RC"
+    chown "${TARGET_USER}:${TARGET_USER}" "$BASH_RC"
+    log_warn "Skipping auto_nvm hook setup for $BASH_RC: user is using bash (chpwd hook requires zsh)."
+fi
+
+if [[ "$(basename "$TARGET_SHELL")" == "bash" ]]; then
+    log_warn "Target user '$TARGET_USER' login shell is bash — skipping auto_nvm hook setup (user is using bash)."
+fi
+
+if [[ "$updated_any" == "no" ]]; then
+    log_warn "No .zshrc or .bashrc found in $TARGET_HOME; skipped shell profile updates."
+fi
 
 # -----------------------------------------------------------------------------
-# Step 4: Verify Installed Versions
+# Step 4: Verify Installed Versions & Notify
 # -----------------------------------------------------------------------------
 log_step "Step 4/4: Verifying installed runtimes & package managers"
 
 as_target bash -c '
-    export PATH="$HOME/.bun/bin:/usr/local/bin:$PATH"
     printf "  node : %s\n" "$(node -v)"
     printf "  npm  : %s\n" "$(npm -v)"
     printf "  bun  : %s\n" "$(bun -v)"
@@ -222,4 +307,9 @@ as_target bash -c '
     printf "  pm2  : %s\n" "$(pm2 -v)"
 '
 
+if command -v notify-send >/dev/null 2>&1; then
+    as_target notify-send "Backend Setup Complete" "Installed Node.js, npm, NVM, Bun, Yarn, pnpm, and PM2." >/dev/null 2>&1 || true
+fi
+
 log_ok "Backend setup complete! Log: $LOG_FILE"
+log_info "Tip: To auto-start PM2 apps on reboot, run 'pm2 startup' and 'pm2 save' as '$TARGET_USER'."

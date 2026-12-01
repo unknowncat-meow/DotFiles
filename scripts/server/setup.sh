@@ -260,7 +260,16 @@ case "$OS_FAMILY" in
         run_logged "Update apt package index" apt-get update -y
         ;;
     arch)
-        run_logged "Sync pacman databases" pacman -Sy --noconfirm
+        run_logged "Sync pacman and install reflector" pacman -Sy --noconfirm --needed reflector
+        cp /etc/pacman.d/mirrorlist /etc/pacman.d/mirrorlist.bak
+        if run_logged "Select top 10 fastest Arch HTTPS mirrors" \
+            reflector --latest 20 --protocol https --sort rate --fastest 10 --save /etc/pacman.d/mirrorlist; then
+            log_ok "Updated /etc/pacman.d/mirrorlist with top 10 fastest mirrors"
+        else
+            log_warn "reflector failed; restoring original mirrorlist"
+            mv /etc/pacman.d/mirrorlist.bak /etc/pacman.d/mirrorlist
+        fi
+        run_logged "Refresh pacman databases" pacman -Syy --noconfirm
         ;;
 esac
 
