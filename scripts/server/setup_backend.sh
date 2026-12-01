@@ -269,6 +269,32 @@ configure_auto_nvm_zsh() {
     fi
 }
 
+configure_auto_nvm_bash() {
+    local rc_file="$1"
+    if ! grep -q 'auto_nvm' "$rc_file" 2>/dev/null; then
+        {
+            echo ""
+            echo "# Auto NVM (.nvmrc)"
+            echo '__nvm_prev_pwd=""'
+            echo 'auto_nvm() {'
+            echo '  [[ "$PWD" == "$__nvm_prev_pwd" ]] && return 0'
+            echo '  __nvm_prev_pwd="$PWD"'
+            echo '  [[ -f "$PWD/.nvmrc" ]] || return 0'
+            echo '  command -v nvm >/dev/null 2>&1 || return 0'
+            echo '  nvm use >/dev/null 2>&1 || { nvm install && nvm use; }'
+            echo '}'
+            echo 'case ";${PROMPT_COMMAND:-};" in'
+            echo '  *";auto_nvm;"*) ;;'
+            echo '  *) PROMPT_COMMAND="auto_nvm${PROMPT_COMMAND:+; $PROMPT_COMMAND}" ;;'
+            echo 'esac'
+            echo 'auto_nvm'
+        } >> "$rc_file"
+        log_ok "Added auto_nvm PROMPT_COMMAND hook to $rc_file"
+    else
+        log_ok "auto_nvm hook already present in $rc_file"
+    fi
+}
+
 updated_any="no"
 for zsh_rc in "${TARGET_HOME}/.config/zsh/.zshrc" "${TARGET_HOME}/.zshrc"; do
     if [[ -f "$zsh_rc" ]]; then
@@ -285,12 +311,8 @@ if [[ -f "$BASH_RC" ]]; then
     updated_any="yes"
     configure_nvm_in_profile "$BASH_RC"
     configure_bun_in_profile "$BASH_RC"
+    configure_auto_nvm_bash "$BASH_RC"
     chown "${TARGET_USER}:${TARGET_USER}" "$BASH_RC"
-    log_warn "Skipping auto_nvm hook setup for $BASH_RC: user is using bash (chpwd hook requires zsh)."
-fi
-
-if [[ "$(basename "$TARGET_SHELL")" == "bash" ]]; then
-    log_warn "Target user '$TARGET_USER' login shell is bash — skipping auto_nvm hook setup (user is using bash)."
 fi
 
 if [[ "$updated_any" == "no" ]]; then
