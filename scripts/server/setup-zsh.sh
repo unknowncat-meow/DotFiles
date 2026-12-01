@@ -205,43 +205,14 @@ log_step "Step 3/4: Deploying clean Zsh & Starship configs"
 
 ZCONF_DIR="${TARGET_HOME}/.config/zsh"
 SCONF_DIR="${TARGET_HOME}/.config/starship"
-as_target mkdir -p "$ZCONF_DIR" "$SCONF_DIR" "${ZCONF_DIR}/completions" "${ZCONF_DIR}/functions" "${ZCONF_DIR}/conf.d"
+as_target mkdir -p "$ZCONF_DIR" "$SCONF_DIR" "${ZCONF_DIR}/completions" "${ZCONF_DIR}/functions"
 
 cp "${DOTFILES_CONFIGS}/.zshenv" "${TARGET_HOME}/.zshenv"
-cp -r "${DOTFILES_CONFIGS}/.config/zsh/conf.d/." "${ZCONF_DIR}/conf.d/"
+cp "${DOTFILES_CONFIGS}/.config/zsh/.zshrc" "${ZCONF_DIR}/.zshrc"
 cp "${DOTFILES_CONFIGS}/.config/zsh/functions/eza.zsh" "${ZCONF_DIR}/functions/"
 cp "${DOTFILES_CONFIGS}/.config/zsh/functions/fzf.zsh" "${ZCONF_DIR}/functions/"
-cp "${DOTFILES_CONFIGS}/.config/zsh/functions/error-handlers.zsh" "${ZCONF_DIR}/functions/"
 cp "${DOTFILES_CONFIGS}/.config/zsh/completions/fzf.zsh" "${ZCONF_DIR}/completions/"
-cp "${DOTFILES_CONFIGS}/.config/zsh/.zshenv" "${ZCONF_DIR}/.zshenv"
-cp "${DOTFILES_CONFIGS}/.config/zsh/plugin.zsh" "${ZCONF_DIR}/plugin.zsh"
-cp "${DOTFILES_CONFIGS}/.config/zsh/prompt.zsh" "${ZCONF_DIR}/prompt.zsh"
-cp "${DOTFILES_CONFIGS}/.config/zsh/user.zsh" "${ZCONF_DIR}/user.zsh"
 cp "${DOTFILES_CONFIGS}/.config/starship/starship.toml" "${SCONF_DIR}/starship.toml"
-
-# Write a clean, portable server .zshrc (without desktop/Arch-only paths)
-cat > "${ZCONF_DIR}/.zshrc" <<'EOF'
-# Clean server Zsh user configuration
-
-autoload -U add-zsh-hook
-
-auto_venv() {
-    if [[ -f ".venv/bin/activate" ]]; then
-        if [[ "$VIRTUAL_ENV" != "$PWD/.venv" ]]; then
-            source .venv/bin/activate
-        fi
-    elif [[ -n "$VIRTUAL_ENV" ]]; then
-        deactivate
-    fi
-}
-
-add-zsh-hook chpwd auto_venv
-auto_venv
-
-# Aliases & Editor
-alias vi=nvim
-export EDITOR=nvim
-EOF
 
 if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
     chown -R "${TARGET_USER}:${TARGET_USER}" "${TARGET_HOME}/.zshenv" "${TARGET_HOME}/.config"
