@@ -149,6 +149,22 @@ case "$OS_FAMILY" in
         run_logged "Update apt package index" run_priv apt-get update -y
         run_logged "Install zsh, git, curl, fzf" run_priv apt-get install -y zsh git curl fzf
 
+        # Debian 12 apt ships fzf 0.38 which lacks --zsh; upgrade to latest GitHub release
+        if ! fzf --zsh >/dev/null 2>&1; then
+            arch_name="$(uname -m)"
+            case "$arch_name" in
+                x86_64)  fzf_arch="linux_amd64" ;;
+                aarch64) fzf_arch="linux_arm64" ;;
+                *)       fzf_arch="" ;;
+            esac
+            if [[ -n "$fzf_arch" ]]; then
+                fzf_ver="$(curl -s https://api.github.com/repos/junegunn/fzf/releases/latest | grep -Po '"tag_name": "v?\K[^"]*')"
+                if [[ -n "$fzf_ver" ]]; then
+                    run_logged "Upgrade fzf to v${fzf_ver} (supports --zsh)" bash -c "curl -sL 'https://github.com/junegunn/fzf/releases/download/v${fzf_ver}/fzf-${fzf_ver}-${fzf_arch}.tar.gz' | tar -C /tmp -xz fzf && $( [[ "${EUID:-$(id -u)}" -eq 0 ]] && echo "" || echo "sudo " )install -m 0755 /tmp/fzf '$BIN_DIR/fzf' && rm -f /tmp/fzf"
+                fi
+            fi
+        fi
+
         if ! command -v starship >/dev/null 2>&1; then
             run_logged "Install starship" bash -c "curl -sS https://starship.rs/install.sh | $( [[ "${EUID:-$(id -u)}" -eq 0 ]] && echo "" || echo "sudo " )sh -s -- -y -b '$BIN_DIR'"
         else
