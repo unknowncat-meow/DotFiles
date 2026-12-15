@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Server Bootstrap & Hardening Setup Script (TUI)
+# Server Bootstrap & Hardening Setup Script
 # Run as root on a fresh Linux server (Debian/Ubuntu or Arch-based).
 #
 # Installs: git, ufw, wget, curl, fastfetch/neofetch, btop, neovim, vi (vim),
@@ -118,44 +118,40 @@ fi
 
 log_info "Detected OS: $OS_NAME (family: $OS_FAMILY, sudo group: $SUDO_GROUP)"
 
-ensure_whiptail() {
-    command -v whiptail >/dev/null 2>&1 && return 0
-    log_info "Installing whiptail for TUI..."
-    case "$OS_FAMILY" in
-        debian)
-            DEBIAN_FRONTEND=noninteractive apt-get update -qq >> "$LOG_FILE" 2>&1
-            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq whiptail >> "$LOG_FILE" 2>&1
-            ;;
-        arch)
-            pacman -Sy --noconfirm --needed libnewt >> "$LOG_FILE" 2>&1
-            ;;
-    esac
+# -----------------------------------------------------------------------------
+# Simple Terminal Prompt Helpers (reads from /dev/tty so curl | bash works)
+# -----------------------------------------------------------------------------
+prompt_text() {
+    local prompt="$1" default="${2:-}" val=""
+    if [[ -n "$default" ]]; then
+        printf "${C_BOLD}%s${C_RESET} [%s]: " "$prompt" "$default" > /dev/tty
+    else
+        printf "${C_BOLD}%s${C_RESET}: " "$prompt" > /dev/tty
+    fi
+    IFS= read -r val < /dev/tty || exit 0
+    printf '%s' "${val:-$default}"
+}
+
+prompt_secret() {
+    local prompt="$1" val=""
+    printf "${C_BOLD}%s${C_RESET}: " "$prompt" > /dev/tty
+    IFS= read -rs val < /dev/tty || exit 0
+    printf '\n' > /dev/tty
+    printf '%s' "$val"
+}
+
+prompt_yesno() {
+    local prompt="$1" default="${2:-y}" ans=""
+    local hint="Y/n"
+    [[ "$default" == "n" ]] && hint="y/N"
+    printf "${C_BOLD}%s${C_RESET} [%s]: " "$prompt" "$hint" > /dev/tty
+    IFS= read -r ans < /dev/tty || exit 0
+    ans="${ans:-$default}"
+    [[ "$ans" =~ ^[Yy]$ ]]
 }
 
 # -----------------------------------------------------------------------------
-# TUI Helpers
-# -----------------------------------------------------------------------------
-readonly TUI_TITLE="Server Bootstrap & Hardening Setup"
-export NEWT_COLORS='
-root=,black
-window=white,black
-border=cyan,black
-title=cyan,black
-textbox=white,black
-button=black,cyan
-actbutton=black,green
-entry=white,blue
-checkbox=cyan,black
-actcheckbox=black,cyan
-'
-
-tui_msg()      { whiptail --title "$TUI_TITLE" --msgbox "$1" 15 72 < /dev/tty; }
-tui_yesno()    { whiptail --title "$TUI_TITLE" --yesno "$1" 13 72 < /dev/tty; }
-tui_input()    { whiptail --title "$TUI_TITLE" --inputbox "$1" 11 72 "${2:-}" < /dev/tty 3>&1 1>&2 2>&3; }
-tui_password() { whiptail --title "$TUI_TITLE" --passwordbox "$1" 11 72 < /dev/tty 3>&1 1>&2 2>&3; }
-
-# -----------------------------------------------------------------------------
-# Gather Inputs (TUI or --non-interactive)
+# Gather Inputs (Interactive CLI or --non-interactive)
 # -----------------------------------------------------------------------------
 NEW_USER="$ARG_USER"
 NEW_PASS="$ARG_PASS"
@@ -164,80 +160,63 @@ PASTED_SSH_KEY="$ARG_SSH_KEY"
 EXTRAS_SELECTED='"ssh-hardening" "timesync"'
 
 if [[ "$NON_INTERACTIVE" == "no" ]]; then
-    ensure_whiptail
-
-    tui_msg "Welcome to the Server Bootstrap & Hardening Setup!
-
-Detected OS: $OS_NAME ($OS_FAMILY)
-
-This script will:
-  1. Update system packages
-  2. Install: git, ufw, wget, curl, fastfetch/neofetch, btop,
-     neovim, vi (vim), fail2ban, tmux, unattended-upgrades (Debian)
-  3. Create your sudo-enabled user account
-  4. Configure UFW firewall (deny all incoming except SSH)
-  5. Apply optional SSH/time hardening
-
-Full log: $LOG_FILE"
+    printf "\n${C_CYAN}${C_BOLD}=== Server Bootstrap & Hardening Setup ===${C_RESET}\n"
+    printf "  Detected OS : %s (%s)\n" "$OS_NAME" "$OS_FAMILY"
+    printf "  Packages    : git, ufw, wget, curl, fastfetch/neofetch, btop,\n"
+    printf "                neovim, vim (vi), fail2ban, tmux, sudo%s\n" \
+        "$([[ "$OS_FAMILY" == "debian" ]] && echo ", unattended-upgrades" || echo "")"
+    printf "  Firewall    : UFW (deny all incoming except SSH)\n"
+    printf "  Log file    : %s\n\n" "$LOG_FILE"
 
     while true; do
-        NEW_USER="$(tui_input "Enter username to create (lowercase, digits, - or _):" "keval")" || {
-            log_warn "Cancelled by user."
-            exit 0
-        }
+        NEW_USER="$(prompt_text "Enter username to create" "keval")"
         if [[ "$NEW_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
             break
         fi
-        tui_msg "Invalid username: '$NEW_USER'. Must match ^[a-z_][a-z0-9_-]{0,31}$."
+        log_warn "Invalid username '$NEW_USER'. Must match ^[a-z_][a-z0-9_-]{0,31}$."
     done
 
     while true; do
-        pass1="$(tui_password "Enter password for '$NEW_USER':")" || exit 0
+        pass1="$(prompt_secret "Enter password for '$NEW_USER'")"
         if [[ -z "$pass1" ]]; then
-            tui_msg "Password cannot be empty."
+            log_warn "Password cannot be empty."
             continue
         fi
-        pass2="$(tui_password "Confirm password for '$NEW_USER':")" || exit 0
+        pass2="$(prompt_secret "Confirm password for '$NEW_USER'")"
         if [[ "$pass1" == "$pass2" ]]; then
             NEW_PASS="$pass1"
             unset pass1 pass2
             break
         fi
-        tui_msg "Passwords did not match. Try again."
+        log_warn "Passwords did not match. Try again."
     done
 
     if [[ -f /root/.ssh/authorized_keys ]]; then
-        if tui_yesno "Found /root/.ssh/authorized_keys on this server.
-
-Copy root's SSH authorized_keys to /home/$NEW_USER/.ssh/authorized_keys?"; then
+        if prompt_yesno "Copy /root/.ssh/authorized_keys to /home/$NEW_USER/.ssh/authorized_keys?" "y"; then
             COPY_ROOT_KEYS="yes"
         fi
     fi
 
-    PASTED_SSH_KEY="$(tui_input "Optional: Paste an SSH public key for '$NEW_USER' (leave blank to skip):" "")" || PASTED_SSH_KEY=""
+    PASTED_SSH_KEY="$(prompt_text "Optional SSH public key for '$NEW_USER' (Enter to skip)" "")"
 
-    EXTRAS_SELECTED="$(whiptail --title "$TUI_TITLE" --checklist \
-        "Select optional hardening extras (Space to toggle, Enter to confirm):" \
-        13 74 3 \
-        "ssh-hardening" "Disable root password login (PermitRootLogin prohibit-password)" ON \
-        "timesync"      "Enable NTP time synchronization (timedatectl)" ON \
-        < /dev/tty 3>&1 1>&2 2>&3)" || exit 0
+    EXTRAS_SELECTED=""
+    if prompt_yesno "Disable root password login (PermitRootLogin prohibit-password)?" "y"; then
+        EXTRAS_SELECTED+=' "ssh-hardening"'
+    fi
+    if prompt_yesno "Enable NTP time synchronization (timedatectl)?" "y"; then
+        EXTRAS_SELECTED+=' "timesync"'
+    fi
 
-    if ! tui_yesno "Ready to apply setup:
+    printf "\n${C_BOLD}Summary:${C_RESET}\n"
+    printf "  OS            : %s (%s)\n" "$OS_NAME" "$OS_FAMILY"
+    printf "  User          : %s (sudo group: %s)\n" "$NEW_USER" "$SUDO_GROUP"
+    printf "  SSH keys      : copy_root=%s, pasted=%s\n" "$COPY_ROOT_KEYS" "$([[ -n "$PASTED_SSH_KEY" ]] && echo yes || echo no)"
+    printf "  Extras        :%s\n\n" "${EXTRAS_SELECTED:- none}"
 
-  OS:            $OS_NAME ($OS_FAMILY)
-  User:          $NEW_USER (sudo group: $SUDO_GROUP)
-  SSH keys:      copy_root=$COPY_ROOT_KEYS, pasted=$( [[ -n "$PASTED_SSH_KEY" ]] && echo yes || echo no )
-  Core packages: git, ufw, wget, curl, fastfetch/neofetch, btop,
-                 neovim, vim (vi), fail2ban, tmux (+unattended-upgrades)
-  Firewall:      UFW enabled — deny all incoming except SSH
-  Extras:        ${EXTRAS_SELECTED:-none}
-
-Proceed?"; then
+    if ! prompt_yesno "Proceed with installation?" "y"; then
         log_warn "User declined confirmation."
         exit 0
     fi
-    clear
 else
     if [[ -z "$NEW_USER" || -z "$NEW_PASS" ]]; then
         log_error "--non-interactive requires --user and --pass"
@@ -414,14 +393,11 @@ fi
 log_step "Server setup complete! Log: $LOG_FILE"
 
 if [[ "$NON_INTERACTIVE" == "no" ]]; then
-    tui_msg "Server setup finished successfully!
-
-  OS:       $OS_NAME
-  User:     $NEW_USER ($SUDO_GROUP)
-  Firewall: UFW configured (SSH only incoming)
-  Log:      $LOG_FILE
-
-Next:
-  Test logging in as '$NEW_USER' in a NEW terminal before closing root:
-    ssh $NEW_USER@<server-ip>"
+    printf "\n${C_GREEN}${C_BOLD}Server setup finished successfully!${C_RESET}\n"
+    printf "  OS       : %s\n" "$OS_NAME"
+    printf "  User     : %s (%s)\n" "$NEW_USER" "$SUDO_GROUP"
+    printf "  Firewall : UFW configured (SSH only incoming)\n"
+    printf "  Log      : %s\n\n" "$LOG_FILE"
+    printf "Next: Test logging in as '%s' in a NEW terminal before closing root:\n" "$NEW_USER"
+    printf "  ssh %s@<server-ip>\n" "$NEW_USER"
 fi

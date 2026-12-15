@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Zsh + Oh My Zsh + Starship Server Setup Script (TUI)
+# Zsh + Oh My Zsh + Starship Server Setup Script
 # Supports Debian/Ubuntu and Arch-based distros.
 # Installs zsh, fzf, eza, starship, Oh My Zsh + plugins, and deploys clean
 # server-ready zsh configs from this DotFiles repo.
@@ -106,17 +106,19 @@ if [[ -z "$TARGET_USER" ]]; then
 fi
 
 # -----------------------------------------------------------------------------
-# TUI Prompt (if interactive)
+# Interactive CLI Prompt (if not --non-interactive)
 # -----------------------------------------------------------------------------
-readonly TUI_TITLE="Zsh Server Setup"
-if [[ "$NON_INTERACTIVE" == "no" ]] && command -v whiptail >/dev/null 2>&1; then
-    TARGET_USER="$(whiptail --title "$TUI_TITLE" --inputbox \
-        "Detected OS: $OS_NAME ($OS_FAMILY)\n\nEnter target user for Zsh setup:" \
-        12 70 "$TARGET_USER" < /dev/tty 3>&1 1>&2 2>&3)" || exit 0
-    whiptail --title "$TUI_TITLE" --yesno \
-        "Install Zsh + Oh My Zsh + Starship + fzf + eza for '$TARGET_USER'?\n\nLog: $LOG_FILE" \
-        11 70 < /dev/tty || exit 0
-    clear
+if [[ "$NON_INTERACTIVE" == "no" ]]; then
+    printf "\n${C_CYAN}${C_BOLD}=== Zsh Server Setup ===${C_RESET}\n"
+    printf "  Detected OS : %s (%s)\n" "$OS_NAME" "$OS_FAMILY"
+    printf "  Log file    : %s\n\n" "$LOG_FILE"
+    printf "${C_BOLD}Enter target user for Zsh setup${C_RESET} [%s]: " "$TARGET_USER" > /dev/tty
+    IFS= read -r _input_user < /dev/tty || exit 0
+    TARGET_USER="${_input_user:-$TARGET_USER}"
+    printf "${C_BOLD}Install Zsh + Oh My Zsh + Starship + fzf + eza for '%s'?${C_RESET} [Y/n]: " "$TARGET_USER" > /dev/tty
+    IFS= read -r _confirm < /dev/tty || exit 0
+    _confirm="${_confirm:-y}"
+    [[ "$_confirm" =~ ^[Yy]$ ]] || exit 0
 fi
 
 if ! id "$TARGET_USER" >/dev/null 2>&1; then

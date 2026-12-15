@@ -4,7 +4,7 @@ Personal dotfiles and server bootstrap scripts (Debian/Ubuntu & Arch Linux).
 
 ## Run Server Scripts Without Cloning
 
-All scripts in [`scripts/server/`](scripts/server/) support interactive TUI (`whiptail`) and `--non-interactive` modes, and can be executed directly over `curl` without cloning this repository.
+All scripts in [`scripts/server/`](scripts/server/) support interactive CLI prompts and `--non-interactive` modes, and can be executed directly over `curl` without cloning this repository.
 
 > **Note:** Run `setup.sh` and `setup_backend.sh` as `root` (or via `sudo`).
 
