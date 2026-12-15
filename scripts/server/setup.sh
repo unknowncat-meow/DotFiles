@@ -334,13 +334,28 @@ if [[ "$OS_FAMILY" == "arch" && -f /etc/sudoers ]]; then
 fi
 
 # SSH authorized_keys setup
+strip_ssh_key_options() {
+    sed -E 's/^.*((ssh-(rsa|ed25519|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)[[:space:]]+.*)$/\1/'
+}
+
+if [[ -f /root/.ssh/authorized_keys ]]; then
+    tmp_root_keys="$(mktemp)"
+    strip_ssh_key_options < /root/.ssh/authorized_keys > "$tmp_root_keys"
+    if ! cmp -s /root/.ssh/authorized_keys "$tmp_root_keys"; then
+        cat "$tmp_root_keys" > /root/.ssh/authorized_keys
+        chmod 600 /root/.ssh/authorized_keys
+        log_ok "Stripped forced-command/options prefix from /root/.ssh/authorized_keys"
+    fi
+    rm -f "$tmp_root_keys"
+fi
+
 user_ssh_dir="/home/${NEW_USER}/.ssh"
 auth_keys="${user_ssh_dir}/authorized_keys"
 if [[ "$COPY_ROOT_KEYS" == "yes" && -f /root/.ssh/authorized_keys ]] || [[ -n "$PASTED_SSH_KEY" ]]; then
     mkdir -p "$user_ssh_dir"
     touch "$auth_keys"
     if [[ "$COPY_ROOT_KEYS" == "yes" && -f /root/.ssh/authorized_keys ]]; then
-        cat /root/.ssh/authorized_keys >> "$auth_keys"
+        strip_ssh_key_options < /root/.ssh/authorized_keys >> "$auth_keys"
         log_ok "Copied /root/.ssh/authorized_keys to $auth_keys"
     fi
     if [[ -n "$PASTED_SSH_KEY" ]]; then
