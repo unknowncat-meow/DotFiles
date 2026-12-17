@@ -65,6 +65,11 @@ NON_INTERACTIVE="no"
 ARG_USER=""
 ARG_PASS=""
 ARG_SSH_KEY=""
+INSTALL_NVIM_CONFIG="no"
+ALIAS_VI_NVIM="no"
+readonly REPO_RAW_BASE="${DOTFILES_RAW_BASE:-https://raw.githubusercontent.com/unknowncat-meow/DotFiles/main}"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || pwd)"
+readonly SCRIPT_DIR
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -72,6 +77,8 @@ while [[ $# -gt 0 ]]; do
         --user)            ARG_USER="$2"; shift 2 ;;
         --pass)            ARG_PASS="$2"; shift 2 ;;
         --ssh-key)         ARG_SSH_KEY="$2"; shift 2 ;;
+        --with-nvim)       INSTALL_NVIM_CONFIG="yes"; shift ;;
+        --vi-alias)        ALIAS_VI_NVIM="yes"; shift ;;
         *)
             echo "Unknown option: $1" >&2
             exit 1
@@ -206,11 +213,18 @@ if [[ "$NON_INTERACTIVE" == "no" ]]; then
     if prompt_yesno "Enable NTP time synchronization (timedatectl)?" "y"; then
         EXTRAS_SELECTED+=' "timesync"'
     fi
+    if prompt_yesno "Install Neovim with your Kickstart config from DotFiles?" "y"; then
+        INSTALL_NVIM_CONFIG="yes"
+    fi
+    if prompt_yesno "Add 'alias vi=nvim' and 'export EDITOR=nvim' to shell configs?" "y"; then
+        ALIAS_VI_NVIM="yes"
+    fi
 
     printf "\n${C_BOLD}Summary:${C_RESET}\n"
     printf "  OS            : %s (%s)\n" "$OS_NAME" "$OS_FAMILY"
     printf "  User          : %s (sudo group: %s)\n" "$NEW_USER" "$SUDO_GROUP"
     printf "  SSH keys      : copy_root=%s, pasted=%s\n" "$COPY_ROOT_KEYS" "$([[ -n "$PASTED_SSH_KEY" ]] && echo yes || echo no)"
+    printf "  Neovim config : %s (vi->nvim alias: %s)\n" "$INSTALL_NVIM_CONFIG" "$ALIAS_VI_NVIM"
     printf "  Extras        :%s\n\n" "${EXTRAS_SELECTED:- none}"
 
     if ! prompt_yesno "Proceed with installation?" "y"; then
@@ -403,6 +417,104 @@ fi
 if has_extra "timesync" && command -v timedatectl >/dev/null 2>&1; then
     timedatectl set-ntp true >> "$LOG_FILE" 2>&1 || true
     log_ok "Enabled NTP time synchronization"
+fi
+
+# -----------------------------------------------------------------------------
+# Step 6 (Optional): Neovim Kickstart Config & vi->nvim Alias
+# -----------------------------------------------------------------------------
+if [[ "$INSTALL_NVIM_CONFIG" == "yes" ]]; then
+    log_step "Optional: Installing Neovim >= 0.10 + DotFiles Kickstart config"
+    case "$OS_FAMILY" in
+        debian)
+            run_logged "Install Neovim dependencies (ripgrep, fd-find, unzip, build-essential)" \
+                apt-get install -y ripgrep fd-find unzip build-essential
+            if command -v fdfind >/dev/null 2>&1 && ! command -v fd >/dev/null 2>&1; then
+                ln -sf "$(command -v fdfind)" /usr/local/bin/fd
+                log_ok "Linked fd -> $(command -v fdfind)"
+            fi
+            need_nvim_tarball="no"
+            if ! command -v nvim >/dev/null 2>&1; then
+                need_nvim_tarball="yes"
+            else
+                nvim_minor="$(nvim --version | head -n1 | sed -nE 's/^NVIM v[0-9]+\.([0-9]+).*/\1/p')"
+                nvim_major="$(nvim --version | head -n1 | sed -nE 's/^NVIM v([0-9]+)\..*/\1/p')"
+                if [[ "${nvim_major:-0}" -eq 0 && "${nvim_minor:-0}" -lt 10 ]]; then
+                    need_nvim_tarball="yes"
+                fi
+            fi
+            if [[ "$need_nvim_tarball" == "yes" ]]; then
+                arch_name="$(uname -m)"
+                case "$arch_name" in
+                    x86_64)  nvim_arch="linux-x86_64" ;;
+                    aarch64) nvim_arch="linux-arm64" ;;
+                    *)       nvim_arch="" ;;
+                esac
+                if [[ -n "$nvim_arch" ]]; then
+                    apt-get remove -y neovim >> "$LOG_FILE" 2>&1 || true
+                    nvim_tgz="/tmp/nvim-${nvim_arch}.tar.gz"
+                    run_logged "Download latest Neovim (${nvim_arch})" \
+                        curl --retry 3 --retry-delay 2 -fsSL "https://github.com/neovim/neovim/releases/latest/download/nvim-${nvim_arch}.tar.gz" -o "$nvim_tgz"
+                    rm -rf "/opt/nvim-${nvim_arch}"
+                    tar -C /opt -xzf "$nvim_tgz"
+                    rm -f "$nvim_tgz"
+                    ln -sf "/opt/nvim-${nvim_arch}/bin/nvim" /usr/local/bin/nvim
+                    log_ok "Installed $(/usr/local/bin/nvim --version | head -n1) -> /usr/local/bin/nvim"
+                else
+                    log_warn "Unsupported arch '$arch_name' for Neovim binary tarball"
+                fi
+            fi
+            ;;
+        arch)
+            run_logged "Install Neovim dependencies (neovim, ripgrep, fd, unzip, base-devel)" \
+                pacman -S --noconfirm --needed neovim ripgrep fd unzip base-devel
+            ;;
+    esac
+
+    user_nvim_dir="/home/${NEW_USER}/.config/nvim"
+    mkdir -p "$user_nvim_dir"
+    local_nvim_src="${SCRIPT_DIR}/../../Configs/.config/nvim"
+    if [[ -f "${local_nvim_src}/init.lua" ]]; then
+        cp "${local_nvim_src}/init.lua" "${user_nvim_dir}/init.lua"
+        [[ -f "${local_nvim_src}/lazy-lock.json" ]] && cp "${local_nvim_src}/lazy-lock.json" "${user_nvim_dir}/lazy-lock.json"
+        log_ok "Copied local DotFiles nvim config to $user_nvim_dir"
+    else
+        run_logged "Fetch Configs/.config/nvim/init.lua" \
+            curl --retry 3 --retry-delay 2 -fsSL "${REPO_RAW_BASE}/Configs/.config/nvim/init.lua" -o "${user_nvim_dir}/init.lua"
+        curl --retry 3 --retry-delay 2 -fsSL "${REPO_RAW_BASE}/Configs/.config/nvim/lazy-lock.json" -o "${user_nvim_dir}/lazy-lock.json" 2>> "$LOG_FILE" || true
+    fi
+    chown -R "${NEW_USER}:${NEW_USER}" "/home/${NEW_USER}/.config"
+
+    if [[ -f "${user_nvim_dir}/lazy-lock.json" ]]; then
+        run_logged "Restore Neovim Lazy plugins headlessly for '$NEW_USER'" \
+            su - "$NEW_USER" -c 'nvim --headless "+Lazy! restore" +qa'
+    else
+        run_logged "Sync Neovim Lazy plugins headlessly for '$NEW_USER'" \
+            su - "$NEW_USER" -c 'nvim --headless "+Lazy! sync" +qa'
+    fi
+    run_logged "Verify Neovim headless startup for '$NEW_USER'" \
+        su - "$NEW_USER" -c 'nvim --headless +qa'
+fi
+
+if [[ "$ALIAS_VI_NVIM" == "yes" ]]; then
+    log_step "Optional: Configuring 'alias vi=nvim' for '$NEW_USER'"
+    touched_rc="no"
+    for rc_file in "/home/${NEW_USER}/.bashrc" "/home/${NEW_USER}/.config/zsh/.zshrc" "/home/${NEW_USER}/.zshrc"; do
+        if [[ -f "$rc_file" ]] || [[ "$rc_file" == "/home/${NEW_USER}/.bashrc" ]]; then
+            touch "$rc_file"
+            if ! grep -qE "alias vi=.*nvim" "$rc_file" 2>/dev/null; then
+                {
+                    echo ""
+                    echo "# Neovim as default vi/editor"
+                    echo "alias vi='nvim'"
+                    echo "export EDITOR=nvim"
+                } >> "$rc_file"
+                chown "${NEW_USER}:${NEW_USER}" "$rc_file"
+                log_ok "Added vi=nvim alias to $rc_file"
+            fi
+            touched_rc="yes"
+        fi
+    done
+    [[ "$touched_rc" == "yes" ]] && log_ok "Configured vi=nvim alias"
 fi
 
 log_step "Server setup complete! Log: $LOG_FILE"

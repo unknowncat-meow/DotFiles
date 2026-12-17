@@ -138,6 +138,11 @@ vim.o.breakindent = true
 -- Save undo history
 vim.o.undofile = true
 
+-- tabs and its size
+vim.opt.tabstop = 2 -- number of visual spaces per TAB
+vim.opt.shiftwidth = 2 -- number of spaces per indent
+vim.opt.expandtab = true -- tabs are spaces
+
 -- Case-insensitive searching UNLESS \C or one or more capital letters in the search term
 vim.o.ignorecase = true
 vim.o.smartcase = true
@@ -260,6 +265,13 @@ if not (vim.uv or vim.loop).fs_stat(lazypath) then
 	end
 end
 
+-- cursor going to block after exiting fix
+vim.api.nvim_create_autocmd("VimLeave", {
+	callback = function()
+		vim.o.guicursor = ""
+	end,
+})
+
 ---@type vim.Option
 local rtp = vim.opt.rtp
 rtp:prepend(lazypath)
@@ -276,8 +288,6 @@ rtp:prepend(lazypath)
 --
 -- NOTE: Here is where you install your plugins.
 require("lazy").setup({
-	-- NOTE: Plugins can be added with a link (or for a github repo: 'owner/repo' link).
-	"NMAC427/guess-indent.nvim", -- Detect tabstop and shiftwidth automatically
 
 	-- NOTE: Plugins can also be added by using a table,
 	-- with the first argument being the link and the following
