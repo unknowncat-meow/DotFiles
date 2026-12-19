@@ -73,5 +73,9 @@ hl.bind("SUPER + Space", hl.dsp.exec_cmd(hyde.sh.window.pin()), {
 	description = "[Window Management] Toggle pin",
 })
 
+hl.bind("SUPER + L", hl.dsp.exec_cmd("hyde-shell lockscreen"), {
+	description = "[Window Management] lock session",
+})
+
 -- Environment variables
 hl.env("XDG_MENU_PREFIX", "arch-")
